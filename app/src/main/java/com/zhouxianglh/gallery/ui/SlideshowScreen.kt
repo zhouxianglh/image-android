@@ -44,7 +44,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -115,7 +114,6 @@ fun SlideshowScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var settingsOpen by remember { mutableStateOf(false) }
     var musicPickerOpen by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
     var moveDialogOpen by remember { mutableStateOf(false) }
     var movePermissionOpen by remember { mutableStateOf(false) }
     var moveAlbums by remember { mutableStateOf<List<MediaFolder>>(emptyList()) }
@@ -177,7 +175,7 @@ fun SlideshowScreen(
 
     // Advance while playing. Dialogs and pending file operations pause the
     // slideshow so the picture does not change underneath a confirmation.
-    val dialogOpen = settingsOpen || musicPickerOpen || confirmDelete || moveDialogOpen || busy
+    val dialogOpen = settingsOpen || musicPickerOpen || moveDialogOpen || busy
     LaunchedEffect(index, playing, interval, ordered, dialogOpen) {
         if (!playing || dialogOpen) return@LaunchedEffect
         delay(interval * 1000L)
@@ -286,30 +284,31 @@ fun SlideshowScreen(
     ) {
         FadeImage(item = current, modifier = Modifier.fillMaxSize())
 
+        // Settings on the top-left.
+        AnimatedVisibility(
+            visible = controlsVisible,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding(),
+        ) {
+            IconButton(onClick = { settingsOpen = true }) {
+                Icon(
+                    Icons.Default.Settings,
+                    contentDescription = "设置",
+                    tint = Color.White,
+                )
+            }
+        }
+
+        // Exit stays on the top-right.
         AnimatedVisibility(
             visible = controlsVisible,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding(),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { openMovePicker() }) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.DriveFileMove,
-                        contentDescription = "移动到相册",
-                        tint = Color.White,
-                    )
-                }
-                IconButton(onClick = { confirmDelete = true }) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = "删除",
-                        tint = MaterialTheme.colorScheme.error,
-                    )
-                }
-                IconButton(onClick = onExit) {
-                    Icon(Icons.Default.Close, contentDescription = "退出", tint = Color.White)
-                }
+            IconButton(onClick = onExit) {
+                Icon(Icons.Default.Close, contentDescription = "退出", tint = Color.White)
             }
         }
 
@@ -370,11 +369,18 @@ fun SlideshowScreen(
                             tint = if (random) MaterialTheme.colorScheme.primary else Color.White,
                         )
                     }
-                    IconButton(onClick = { settingsOpen = true }) {
+                    IconButton(onClick = { openMovePicker() }) {
                         Icon(
-                            Icons.Default.Settings,
-                            contentDescription = "设置",
+                            Icons.AutoMirrored.Filled.DriveFileMove,
+                            contentDescription = "移动到相册",
                             tint = Color.White,
+                        )
+                    }
+                    IconButton(onClick = { deleteCurrent() }) {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = "删除",
+                            tint = MaterialTheme.colorScheme.error,
                         )
                     }
                 }
@@ -387,23 +393,6 @@ fun SlideshowScreen(
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(bottom = 120.dp),
-        )
-    }
-
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("删除这张图片？") },
-            text = { Text("${current.name}\n文件会从手机存储中永久删除，无法恢复。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    deleteCurrent()
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
-            },
         )
     }
 
@@ -449,23 +438,6 @@ fun SlideshowScreen(
                         valueRange = 2f..30f,
                         steps = 27,
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("随机播放")
-                        Switch(
-                            checked = random,
-                            onCheckedChange = {
-                                random = it
-                                prefs.slideshowRandom = it
-                                index = 0
-                            },
-                        )
-                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

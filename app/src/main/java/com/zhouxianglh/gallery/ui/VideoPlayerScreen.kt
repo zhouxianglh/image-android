@@ -12,37 +12,39 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -55,6 +57,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,9 +75,14 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import com.zhouxianglh.gallery.model.DateUtil
+import com.zhouxianglh.gallery.model.MediaFolder
 import com.zhouxianglh.gallery.model.MediaItem
+import com.zhouxianglh.gallery.model.MediaType
+import com.zhouxianglh.gallery.ui.components.AlbumPickerDialog
+import com.zhouxianglh.gallery.ui.components.AllFilesAccessDialog
 import com.zhouxianglh.gallery.util.findActivity
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.roundToInt
@@ -130,10 +138,19 @@ fun VideoPlayerScreen(
     var aspect by remember { mutableFloatStateOf(16f / 9f) }
     var controlsVisible by remember { mutableStateOf(true) }
     var settingsOpen by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
     var indicator by remember { mutableStateOf<String?>(null) }
     var manualOrientation by remember { mutableStateOf<Int?>(null) }
     var appliedOrientation by remember { mutableStateOf<Int?>(null) }
+    var moveDialogOpen by remember { mutableStateOf(false) }
+    var movePermissionOpen by remember { mutableStateOf(false) }
+    var moveAlbums by remember { mutableStateOf<List<MediaFolder>>(emptyList()) }
+    var lastMoveTarget by remember { mutableStateOf<String?>(null) }
+    var hiddenIds by remember { mutableStateOf(setOf<Long>()) }
+    val scope = rememberCoroutineScope()
+
+    // Files moved away during playback are dropped from the playlist immediately,
+    // so the player never tries to open a stale URI.
+    val activeItems = remember(items, hiddenIds) { items.filterNot { it.id in hiddenIds } }
 
     val audioManager = remember {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -169,6 +186,20 @@ fun VideoPlayerScreen(
     }
 
     LaunchedEffect(player) { applyLoopMode(loopMode) }
+
+    // Rebuild the playlist when a video is moved away, keeping playback going
+    // from the position of the item that was removed.
+    LaunchedEffect(hiddenIds) {
+        if (hiddenIds.isEmpty()) return@LaunchedEffect
+        if (activeItems.isEmpty()) {
+            onBack()
+            return@LaunchedEffect
+        }
+        val keepIndex = player.currentMediaItemIndex.coerceAtMost(activeItems.lastIndex)
+        player.setMediaItems(activeItems.map { ExoMediaItem.fromUri(it.uri) }, keepIndex, 0L)
+        player.prepare()
+        player.playWhenReady = isPlaying
+    }
 
     DisposableEffect(player) {
         player.setVideoTextureView(textureView)
@@ -258,7 +289,50 @@ fun VideoPlayerScreen(
         }
     }
 
-    val current = items.getOrNull(currentIndex)
+    val current = if (activeItems.isEmpty()) null
+        else activeItems.getOrNull(currentIndex.coerceIn(0, activeItems.lastIndex))
+
+    fun deleteCurrent() {
+        val uri = current?.uri ?: return
+        val sender = vm.requestDelete(listOf(uri))
+        if (sender == null) {
+            vm.showMessage("无法删除这个文件")
+            return
+        }
+        deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
+    }
+
+    fun openMovePicker() {
+        if (!vm.canMoveWithoutPrompt()) {
+            movePermissionOpen = true
+            return
+        }
+        scope.launch {
+            moveAlbums = vm.albumsFor(MediaType.VIDEO)
+            lastMoveTarget = vm.lastMoveTarget(MediaType.VIDEO)
+            moveDialogOpen = true
+        }
+    }
+
+    fun moveCurrentTo(relativePath: String, albumName: String) {
+        val target = current ?: return
+        vm.moveItems(listOf(target), relativePath, MediaType.VIDEO) { result ->
+            if (result == null) return@moveItems
+            if (result.needsAllFilesAccess) {
+                movePermissionOpen = true
+                return@moveItems
+            }
+            if (result.movedCount > 0) {
+                hiddenIds = hiddenIds + target.id
+                vm.showMessage("已移动到「$albumName」")
+            } else if (result.failures.isNotEmpty()) {
+                vm.showMessage("${result.failures.size} 个文件移动失败")
+            } else {
+                vm.showMessage("这个视频已经在「$albumName」中")
+            }
+            vm.refresh()
+        }
+    }
 
     fun setBrightness(value: Float) {
         val clamped = value.coerceIn(0.02f, 1f)
@@ -279,6 +353,24 @@ fun VideoPlayerScreen(
             0,
         )
         indicator = "音量 ${(clamped * 100).roundToInt()}%"
+    }
+
+    fun toggleOrientation() {
+        val next = when (manualOrientation) {
+            null -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE ->
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            else -> null
+        }
+        manualOrientation = next
+        appliedOrientation = next
+        activity?.requestedOrientation = next
+            ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        indicator = when (next) {
+            null -> "自动旋转"
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> "横屏"
+            else -> "竖屏"
+        }
     }
 
     fun takeScreenshot() {
@@ -304,7 +396,7 @@ fun VideoPlayerScreen(
         vm.saveScreenshot(file) { }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
@@ -328,17 +420,38 @@ fun VideoPlayerScreen(
                         }
                     },
                 )
+            }
+            .pointerInput(Unit) {
+                // Horizontal swipe scrubs the progress: one screen width ≈
+                // 30 seconds of playback, clamped to the video duration.
+                detectHorizontalDragGestures { change, dragAmount ->
+                    change.consume()
+                    if (duration <= 0L) return@detectHorizontalDragGestures
+                    val deltaMs = (dragAmount / size.width) * 30_000f
+                    val target = (player.currentPosition + deltaMs.toLong())
+                        .coerceIn(0L, duration)
+                    player.seekTo(target)
+                    position = target
+                }
             },
         contentAlignment = Alignment.Center,
     ) {
-        val videoModifier = if (aspect >= 1f) {
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(aspect)
+        // Fit the whole frame inside the screen: pick whichever dimension is the
+        // limiting one, then scale the other by the video aspect ratio. The
+        // leftover space stays black. No cropping, no distortion.
+        val videoModifier = if (aspect > 0f && maxWidth > 0.dp && maxHeight > 0.dp) {
+            val screenAspect = maxWidth / maxHeight
+            if (aspect > screenAspect) {
+                Modifier
+                    .width(maxWidth)
+                    .height(maxWidth / aspect)
+            } else {
+                Modifier
+                    .height(maxHeight)
+                    .width(maxHeight * aspect)
+            }
         } else {
-            Modifier
-                .fillMaxHeight()
-                .aspectRatio(aspect)
+            Modifier.fillMaxSize()
         }
 
         AndroidView(
@@ -373,6 +486,12 @@ fun VideoPlayerScreen(
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White)
                 }
+                IconButton(onClick = { settingsOpen = true }) {
+                    Icon(Icons.Default.Settings, "设置", tint = Color.White)
+                }
+                IconButton(onClick = { toggleOrientation() }) {
+                    Icon(Icons.Default.ScreenRotation, "横竖屏", tint = Color.White)
+                }
                 Text(
                     text = current?.name ?: "",
                     color = Color.White,
@@ -383,39 +502,6 @@ fun VideoPlayerScreen(
                 )
                 IconButton(onClick = { takeScreenshot() }) {
                     Icon(Icons.Default.CameraAlt, "截图", tint = Color.White)
-                }
-                IconButton(onClick = { confirmDelete = true }) {
-                    Icon(
-                        Icons.Default.Delete,
-                        "删除",
-                        tint = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-        }
-
-        AnimatedVisibility(
-            visible = controlsVisible,
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { player.seekToPreviousMediaItem() }) {
-                    Icon(Icons.Default.SkipPrevious, "上一个", tint = Color.White)
-                }
-                IconButton(onClick = {
-                    if (player.isPlaying) player.pause() else player.play()
-                }) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "暂停" else "播放",
-                        tint = Color.White,
-                    )
-                }
-                IconButton(onClick = { player.seekToNextMediaItem() }) {
-                    Icon(Icons.Default.SkipNext, "下一个", tint = Color.White)
                 }
             }
         }
@@ -437,60 +523,66 @@ fun VideoPlayerScreen(
                     onValueChange = { fraction ->
                         if (duration > 0) player.seekTo((fraction * duration).toLong())
                     },
+                    modifier = Modifier.height(20.dp),
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = Color.White,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.4f),
+                    ),
+                )
+                Text(
+                    text = "${DateUtil.formatDuration(position)} / ${DateUtil.formatDuration(duration)}",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "${DateUtil.formatDuration(position)} / ${DateUtil.formatDuration(duration)}",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = {
-                            applyLoopMode(
-                                when (loopMode) {
-                                    LoopMode.ONE -> LoopMode.ALL
-                                    LoopMode.ALL -> LoopMode.SHUFFLE
-                                    LoopMode.SHUFFLE -> LoopMode.ONE
-                                }
-                            )
-                            indicator = loopMode.label
-                        }) {
-                            Icon(
-                                imageVector = when (loopMode) {
-                                    LoopMode.ONE -> Icons.Default.RepeatOne
-                                    LoopMode.ALL -> Icons.Default.Repeat
-                                    LoopMode.SHUFFLE -> Icons.Default.Shuffle
-                                },
-                                contentDescription = loopMode.label,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        IconButton(onClick = {
-                            val next = when (manualOrientation) {
-                                null -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE ->
-                                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                else -> null
-                            }
-                            manualOrientation = next
-                            appliedOrientation = next
-                            activity?.requestedOrientation = next
-                                ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                            indicator = when (next) {
-                                null -> "自动旋转"
-                                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> "横屏"
-                                else -> "竖屏"
-                            }
-                        }) {
-                            Icon(Icons.Default.ScreenRotation, "横竖屏", tint = Color.White)
-                        }
-                        IconButton(onClick = { settingsOpen = true }) {
-                            Icon(Icons.Default.Tune, "亮度与音量", tint = Color.White)
-                        }
+                    IconButton(onClick = { player.seekToPreviousMediaItem() }) {
+                        Icon(Icons.Default.SkipPrevious, "上一个", tint = Color.White)
+                    }
+                    IconButton(onClick = {
+                        if (player.isPlaying) player.pause() else player.play()
+                    }) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlaying) "暂停" else "播放",
+                            tint = Color.White,
+                        )
+                    }
+                    IconButton(onClick = { player.seekToNextMediaItem() }) {
+                        Icon(Icons.Default.SkipNext, "下一个", tint = Color.White)
+                    }
+                    IconButton(onClick = {
+                        val next = if (loopMode == LoopMode.SHUFFLE) LoopMode.ALL else LoopMode.SHUFFLE
+                        applyLoopMode(next)
+                        indicator = next.label
+                    }) {
+                        Icon(
+                            Icons.Default.Shuffle,
+                            "随机播放",
+                            tint = if (loopMode == LoopMode.SHUFFLE) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                Color.White
+                            },
+                        )
+                    }
+                    IconButton(onClick = { openMovePicker() }) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.DriveFileMove,
+                            "移动到相册",
+                            tint = Color.White,
+                        )
+                    }
+                    IconButton(onClick = { deleteCurrent() }) {
+                        Icon(
+                            Icons.Default.Delete,
+                            "删除",
+                            tint = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
             }
@@ -524,7 +616,7 @@ fun VideoPlayerScreen(
                         valueRange = 0f..1f,
                     )
                     Text(
-                        text = "提示：在画面左半边上下滑动调亮度，右半边调音量。",
+                        text = "提示：左右滑动快进/快退；画面左半边上下滑动调亮度，右半边调音量。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -536,21 +628,28 @@ fun VideoPlayerScreen(
         )
     }
 
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("删除这个视频？") },
-            text = { Text(current?.name ?: "") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    val uri = current?.uri ?: return@TextButton
-                    val sender = vm.requestDelete(listOf(uri)) ?: return@TextButton
-                    deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+    if (moveDialogOpen) {
+        AlbumPickerDialog(
+            type = MediaType.VIDEO,
+            albums = moveAlbums,
+            excludeRelativePaths = remember(current?.id) {
+                current?.relativePath?.trimEnd('/')?.let { setOf(it) } ?: emptySet()
             },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+            lastUsedRelativePath = lastMoveTarget,
+            onDismiss = { moveDialogOpen = false },
+            onConfirm = { relativePath, albumName ->
+                moveDialogOpen = false
+                moveCurrentTo(relativePath, albumName)
+            },
+        )
+    }
+
+    if (movePermissionOpen) {
+        AllFilesAccessDialog(
+            onDismiss = { movePermissionOpen = false },
+            onGranted = {
+                movePermissionOpen = false
+                openMovePicker()
             },
         )
     }
