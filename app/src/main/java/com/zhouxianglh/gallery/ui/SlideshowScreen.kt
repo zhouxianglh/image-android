@@ -113,6 +113,7 @@ fun SlideshowScreen(
     var index by remember { mutableIntStateOf(0) }
     var controlsVisible by remember { mutableStateOf(true) }
     var settingsOpen by remember { mutableStateOf(false) }
+    var indicator by remember { mutableStateOf<String?>(null) }
     var musicPickerOpen by remember { mutableStateOf(false) }
     var moveDialogOpen by remember { mutableStateOf(false) }
     var movePermissionOpen by remember { mutableStateOf(false) }
@@ -131,6 +132,13 @@ fun SlideshowScreen(
         uiState.message?.let {
             snackbar.showSnackbar(it)
             vm.clearMessage()
+        }
+    }
+
+    LaunchedEffect(indicator) {
+        if (indicator != null) {
+            delay(900)
+            indicator = null
         }
     }
 
@@ -284,6 +292,21 @@ fun SlideshowScreen(
     ) {
         FadeImage(item = current, modifier = Modifier.fillMaxSize())
 
+        indicator?.let { text ->
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .background(Color(0xAA000000))
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = text,
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+        }
+
         // Settings on the top-left.
         AnimatedVisibility(
             visible = controlsVisible,
@@ -362,10 +385,11 @@ fun SlideshowScreen(
                         random = !random
                         prefs.slideshowRandom = random
                         index = 0
+                        indicator = if (random) "随机" else "顺序循环"
                     }) {
                         Icon(
                             Icons.Default.Shuffle,
-                            contentDescription = "随机播放",
+                            contentDescription = "播放模式：${if (random) "随机" else "顺序循环"}",
                             tint = if (random) MaterialTheme.colorScheme.primary else Color.White,
                         )
                     }

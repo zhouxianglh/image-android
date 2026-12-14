@@ -34,6 +34,8 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shuffle
@@ -89,8 +91,8 @@ import kotlin.math.roundToInt
 
 enum class LoopMode(val label: String) {
     ONE("单个循环"),
-    ALL("全部循环"),
-    SHUFFLE("随机播放"),
+    ALL("顺序循环"),
+    SHUFFLE("随机"),
 }
 
 /**
@@ -146,6 +148,7 @@ fun VideoPlayerScreen(
     var moveAlbums by remember { mutableStateOf<List<MediaFolder>>(emptyList()) }
     var lastMoveTarget by remember { mutableStateOf<String?>(null) }
     var hiddenIds by remember { mutableStateOf(setOf<Long>()) }
+    var pendingDeleteId by remember { mutableStateOf<Long?>(null) }
     val scope = rememberCoroutineScope()
 
     // Files moved away during playback are dropped from the playlist immediately,
@@ -195,10 +198,15 @@ fun VideoPlayerScreen(
             onBack()
             return@LaunchedEffect
         }
+        // setMediaItems stops the player briefly, which fires onIsPlayingChanged(false)
+        // and overwrites our Compose isPlaying flag. Capturing the real intent from
+        // player.playWhenReady *before* the rebuild avoids leaving the next video paused.
+        val shouldPlay = player.playWhenReady
         val keepIndex = player.currentMediaItemIndex.coerceAtMost(activeItems.lastIndex)
         player.setMediaItems(activeItems.map { ExoMediaItem.fromUri(it.uri) }, keepIndex, 0L)
         player.prepare()
-        player.playWhenReady = isPlaying
+        player.playWhenReady = shouldPlay
+        isPlaying = shouldPlay
     }
 
     DisposableEffect(player) {
@@ -284,18 +292,24 @@ fun VideoPlayerScreen(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
+            // Remove the deleted file and keep playing. The playlist rebuild below
+            // resumes from the same position under the current loop mode, so a
+            // delete never stops playback or kicks us out of the player.
+            pendingDeleteId?.let { hiddenIds = hiddenIds + it }
             vm.refresh()
-            onBack()
         }
+        pendingDeleteId = null
     }
 
     val current = if (activeItems.isEmpty()) null
         else activeItems.getOrNull(currentIndex.coerceIn(0, activeItems.lastIndex))
 
     fun deleteCurrent() {
-        val uri = current?.uri ?: return
-        val sender = vm.requestDelete(listOf(uri))
+        val target = current ?: return
+        pendingDeleteId = target.id
+        val sender = vm.requestDelete(listOf(target.uri))
         if (sender == null) {
+            pendingDeleteId = null
             vm.showMessage("无法删除这个文件")
             return
         }
@@ -556,17 +570,25 @@ fun VideoPlayerScreen(
                         Icon(Icons.Default.SkipNext, "下一个", tint = Color.White)
                     }
                     IconButton(onClick = {
-                        val next = if (loopMode == LoopMode.SHUFFLE) LoopMode.ALL else LoopMode.SHUFFLE
+                        val next = when (loopMode) {
+                            LoopMode.ALL -> LoopMode.ONE
+                            LoopMode.ONE -> LoopMode.SHUFFLE
+                            LoopMode.SHUFFLE -> LoopMode.ALL
+                        }
                         applyLoopMode(next)
                         indicator = next.label
                     }) {
                         Icon(
-                            Icons.Default.Shuffle,
-                            "随机播放",
-                            tint = if (loopMode == LoopMode.SHUFFLE) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
+                            imageVector = when (loopMode) {
+                                LoopMode.ALL -> Icons.Default.Repeat
+                                LoopMode.ONE -> Icons.Default.RepeatOne
+                                LoopMode.SHUFFLE -> Icons.Default.Shuffle
+                            },
+                            contentDescription = "播放模式：${loopMode.label}",
+                            tint = if (loopMode == LoopMode.ALL) {
                                 Color.White
+                            } else {
+                                MaterialTheme.colorScheme.primary
                             },
                         )
                     }
