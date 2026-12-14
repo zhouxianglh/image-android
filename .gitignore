@@ -1,0 +1,24 @@
+# Gradle / Kotlin build caches
+.gradle/
+.kotlin/
+**/build/
+**/.gradle/
+.kotlin
+
+# Local machine configuration (Android SDK path)
+local.properties
+
+# IDE
+.idea/
+*.iml
+.DexGuardFile
+
+# Generated artifacts
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# OS
+.DS_Store
+Thumbs.db
