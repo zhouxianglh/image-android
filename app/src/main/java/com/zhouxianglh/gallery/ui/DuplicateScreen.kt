@@ -352,6 +352,14 @@ private fun DuplicateCell(
             maxLines = 1,
             modifier = Modifier.padding(bottom = 2.dp),
         )
+        Text(
+            text = item.folderName,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(bottom = 2.dp),
+        )
     }
 }
 

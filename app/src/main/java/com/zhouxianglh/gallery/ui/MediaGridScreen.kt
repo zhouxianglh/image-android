@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
@@ -75,6 +77,7 @@ fun MediaGridScreen(
     onOpenItem: (MediaItem) -> Unit,
     onSlideshow: () -> Unit,
     onDuplicates: () -> Unit,
+    gridState: LazyGridState = rememberLazyGridState(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -158,6 +161,7 @@ fun MediaGridScreen(
                         }
                         SortMenu(
                             expanded = sortMenuOpen,
+                            type = type,
                             spec = spec,
                             onDismiss = { sortMenuOpen = false },
                             onChange = { vm.setSort(type, it) },
@@ -214,6 +218,7 @@ fun MediaGridScreen(
                 onColumnsChange = { vm.setGridColumns(it) },
                 minColumns = 1,
                 maxColumns = 8,
+                gridState = gridState,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
@@ -326,12 +331,18 @@ fun MediaGridScreen(
 @Composable
 private fun SortMenu(
     expanded: Boolean,
+    type: MediaType,
     spec: com.zhouxianglh.gallery.model.SortSpec,
     onDismiss: () -> Unit,
     onChange: (com.zhouxianglh.gallery.model.SortSpec) -> Unit,
 ) {
+    val fields = if (type == MediaType.VIDEO) {
+        SortField.entries
+    } else {
+        SortField.entries.filter { it != SortField.DURATION }
+    }
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        SortField.entries.forEach { field ->
+        fields.forEach { field ->
             DropdownMenuItem(
                 text = { Text(field.label) },
                 trailingIcon = {

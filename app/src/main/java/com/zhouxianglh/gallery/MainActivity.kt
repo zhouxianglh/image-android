@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,6 +54,9 @@ private fun GalleryRoot() {
     val vm: GalleryViewModel = viewModel()
     val state by vm.state.collectAsStateWithLifecycle()
     val stack = remember { mutableStateListOf<Route>(Route.Home) }
+    // One grid state per folder so leaving for the viewer/player and coming back
+    // lands on the same item instead of jumping back to the top.
+    val gridStates = remember { mutableMapOf<String, LazyGridState>() }
     val current = stack.last()
 
     LaunchedEffect(Unit) { vm.refresh() }
@@ -74,22 +78,29 @@ private fun GalleryRoot() {
             },
         )
 
-        is Route.Grid -> MediaGridScreen(
-            type = current.type,
-            folderId = current.folderId,
-            folderName = current.folderName,
-            vm = vm,
-            onBack = { stack.removeAt(stack.lastIndex) },
-            onOpenItem = { item ->
-                if (current.type == MediaType.IMAGE) {
-                    stack.add(Route.Photo(current.folderId, item.id))
-                } else {
-                    stack.add(Route.Video(current.folderId, item.id))
-                }
-            },
-            onSlideshow = { stack.add(Route.Slides(current.folderId)) },
-            onDuplicates = { stack.add(Route.Duplicates) },
-        )
+        is Route.Grid -> {
+            val gridKey = "${current.type.name}:${current.folderId ?: "ALL"}"
+            val gridState = remember(gridKey) {
+                gridStates.getOrPut(gridKey) { LazyGridState() }
+            }
+            MediaGridScreen(
+                type = current.type,
+                folderId = current.folderId,
+                folderName = current.folderName,
+                vm = vm,
+                onBack = { stack.removeAt(stack.lastIndex) },
+                onOpenItem = { item ->
+                    if (current.type == MediaType.IMAGE) {
+                        stack.add(Route.Photo(current.folderId, item.id))
+                    } else {
+                        stack.add(Route.Video(current.folderId, item.id))
+                    }
+                },
+                onSlideshow = { stack.add(Route.Slides(current.folderId)) },
+                onDuplicates = { stack.add(Route.Duplicates) },
+                gridState = gridState,
+            )
+        }
 
         is Route.Photo -> PhotoViewerScreen(
             items = itemsFor(MediaType.IMAGE, current.folderId),

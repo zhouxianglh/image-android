@@ -44,6 +44,7 @@ enum class SortField(val label: String) {
     DATE_CREATED("创建时间"),
     DATE_MODIFIED("修改时间"),
     SIZE("文件大小"),
+    DURATION("视频时长"),
 }
 
 enum class SortOrder(val label: String) {

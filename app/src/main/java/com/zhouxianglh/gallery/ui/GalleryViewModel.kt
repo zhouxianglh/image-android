@@ -56,8 +56,8 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _state = MutableStateFlow(
         GalleryUiState(
-            imageSort = prefs.sortSpec(Prefs.SORT_IMAGES),
-            videoSort = prefs.sortSpec(Prefs.SORT_VIDEOS),
+            imageSort = normalizeSort(MediaType.IMAGE, prefs.sortSpec(Prefs.SORT_IMAGES)),
+            videoSort = normalizeSort(MediaType.VIDEO, prefs.sortSpec(Prefs.SORT_VIDEOS)),
             gridColumns = prefs.gridColumns,
             folderColumns = prefs.folderColumns,
         )
@@ -99,9 +99,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setSort(type: MediaType, spec: SortSpec) {
-        val normalized = spec.copy(
-            groupByDay = spec.groupByDay && spec.field == SortField.DATE_CREATED
-        )
+        val normalized = normalizeSort(type, spec)
         if (type == MediaType.IMAGE) {
             prefs.saveSortSpec(Prefs.SORT_IMAGES, normalized)
             _state.update { it.copy(imageSort = normalized) }
@@ -109,6 +107,18 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             prefs.saveSortSpec(Prefs.SORT_VIDEOS, normalized)
             _state.update { it.copy(videoSort = normalized) }
         }
+    }
+
+    private fun normalizeSort(type: MediaType, spec: SortSpec): SortSpec {
+        val field = if (type == MediaType.IMAGE && spec.field == SortField.DURATION) {
+            SortField.DATE_CREATED
+        } else {
+            spec.field
+        }
+        return spec.copy(
+            field = field,
+            groupByDay = spec.groupByDay && field == SortField.DATE_CREATED,
+        )
     }
 
     fun setGridColumns(columns: Int) {

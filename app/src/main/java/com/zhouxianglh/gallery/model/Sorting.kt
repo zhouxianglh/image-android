@@ -8,6 +8,7 @@ object MediaSorter {
             SortField.DATE_CREATED -> compareBy<MediaItem> { it.dateCreated }
             SortField.DATE_MODIFIED -> compareBy { it.dateModified }
             SortField.SIZE -> compareBy { it.size }
+            SortField.DURATION -> compareBy { it.durationMs }
         }
         return if (spec.order == SortOrder.DESC) {
             items.sortedWith(comparator.reversed())

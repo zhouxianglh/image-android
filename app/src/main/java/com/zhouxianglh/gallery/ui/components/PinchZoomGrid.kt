@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
@@ -29,12 +30,12 @@ fun PinchZoomGrid(
     minColumns: Int,
     maxColumns: Int,
     modifier: Modifier = Modifier,
+    gridState: LazyGridState = rememberLazyGridState(),
     content: LazyGridScope.() -> Unit,
 ) {
     val currentColumns by rememberUpdatedState(columns)
     val change by rememberUpdatedState(onColumnsChange)
     var accumulated by remember { mutableFloatStateOf(1f) }
-    val gridState = rememberLazyGridState()
 
     Box(
         modifier = modifier.pointerInput(Unit) {
